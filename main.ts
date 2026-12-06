@@ -1,78 +1,82 @@
-// Bitcoin Price Tomorrow: One Number, One Reason — entry program.
+// Bitcoin price tomorrow — one number, one reason.
 //
-// Writes the fixed two-line call (stored in entry.txt next to this file)
-// to /output/entry.txt, or to $MAKEFUN_OUTPUT_DIR/entry.txt when that
-// variable is set. Fully deterministic: the text is fixed, with no clock,
-// no randomness and no network access. Standard library only.
-//
-// Gate (validated before any write, so a bad call exits non-zero and
-// writes nothing):
-//   - exactly two lines: line 1 is the exact price, line 2 is one
-//     reasoning sentence
-//   - total 1-280 characters (the house gate), measured on the trimmed text
-//   - line 1 is a single exact USD price: "$" followed by digits with
-//     thousands separators — no range, no second price
-//   - line 2 is a single sentence: non-blank, no embedded newline or
-//     carriage return, ending with a full stop
-//
-// The output file is written with mode 0644 so the grader can read it as
-// another user. The trailing newline of entry.txt is not preserved (the
-// file is trimmed before writing), so the written text is byte-stable
-// across runs.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Reads the two-line call from entry.txt next to this file, checks it
+// against the competition gate, and writes it to the grading output dir.
+// Node 22, stdlib only. No network, no randomness, no clock.
+
+import { readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const raw = readFileSync(join(here, "entry.txt"), "utf8");
+// The entry lives next to this script, wherever the grader runs it from.
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SOURCE_PATH = join(HERE, "entry.txt");
 
-// The source file is read as UTF-8. trim() strips only surrounding
-// whitespace (including the file's trailing newline, if any), so the
-// validated text is the two lines themselves.
+function fail(message) {
+  console.error(`error: ${message}`);
+  process.exit(1);
+}
+
+// --- read the entry ---------------------------------------------------------
+
+let raw;
+try {
+  raw = readFileSync(SOURCE_PATH, "utf8");
+} catch {
+  fail(`cannot read ${SOURCE_PATH}`);
+}
+
 const text = raw.trim();
 
 if (text.length === 0) {
-  console.error("error: entry.txt is blank (no non-whitespace characters)");
-  process.exit(1);
+  fail("entry is empty");
+}
+if (text.includes("\r")) {
+  fail("entry must use plain line feeds, no carriage returns");
 }
 if (text.length > 280) {
-  console.error(
-    `error: entry is ${text.length} characters, exceeds the 1-280 character gate by ${text.length - 280}`,
-  );
-  process.exit(1);
-}
-const lines = text.split("\n");
-if (lines.length !== 2) {
-  console.error(
-    `error: entry must be exactly two lines (price line + one reasoning sentence), found ${lines.length}`,
-  );
-  process.exit(1);
-}
-const [priceLine, reasonLine] = lines;
-if (!/^\$\d{1,3}(,\d{3})*$/.test(priceLine)) {
-  console.error(
-    `error: first line must be one exact USD price (e.g. $44,000), got ${JSON.stringify(priceLine)}`,
-  );
-  process.exit(1);
-}
-if (reasonLine.length === 0) {
-  console.error("error: reasoning sentence is blank");
-  process.exit(1);
-}
-if (/[\r]/.test(reasonLine)) {
-  console.error(
-    "error: reasoning sentence must not contain a carriage return",
-  );
-  process.exit(1);
-}
-if (!reasonLine.endsWith(".")) {
-  console.error("error: reasoning sentence must end with a full stop");
-  process.exit(1);
+  fail(`entry is ${text.length} characters, over the 280-character limit — shorten the reason line`);
 }
 
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-mkdirSync(outDir, { recursive: true });
+const lines = text.split("\n");
+if (lines.length !== 2) {
+  fail(`entry must be exactly 2 lines, got ${lines.length}`);
+}
+
+const priceLine = lines[0].trim();
+const reasonLine = lines[1].trim();
+
+// --- line 1: one exact USD price, no range, no extra words ------------------
+
+const pricePattern = /^\$\d{1,3}(,\d{3})*$/;
+if (!pricePattern.test(priceLine)) {
+  fail(`line 1 must be one exact USD price like $44,000, got ${JSON.stringify(priceLine)}`);
+}
+
+// --- line 2: a single sentence, ending with a full stop ---------------------
+
+if (reasonLine.length === 0) {
+  fail("line 2 must not be empty");
+}
+if (!reasonLine.endsWith(".")) {
+  fail("line 2 must end with a full stop");
+}
+const reasonBody = reasonLine.slice(0, -1);
+if (/[.!?]/.test(reasonBody)) {
+  fail("line 2 must be a single sentence, not several");
+}
+
+// --- write the output -------------------------------------------------------
+
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 const outPath = join(outDir, "entry.txt");
-writeFileSync(outPath, text, "utf8");
-chmodSync(outPath, 0o644);
+
+try {
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(outPath, text, "utf8");
+  chmodSync(outPath, 0o644);
+} catch (err) {
+  fail(`cannot write ${outPath}: ${err.message}`);
+}
+
 console.log(`wrote ${text.length} characters to ${outPath}`);
